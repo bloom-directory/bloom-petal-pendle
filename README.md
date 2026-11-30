@@ -437,10 +437,11 @@ second write asks for the policy update instead of its transaction approval.
 Count that ceremony too. Bloom hands back any pending update, even an
 unrelated one such as the owner's own edit: have the owner approve it only if
 it adds this package's hash and nothing they did not intend, and otherwise
-cancel it, as [Transaction lifecycle](#transaction-lifecycle) describes. Then
-write `confirm` again straight away to ask for the step's transaction
-approval: the policy update extends no deadline above, and a step that has
-asked only for the policy update stops with the quote.
+cancel it. Once they approve it, write `confirm` again straight away to ask
+for the step's transaction approval: the policy update extends no deadline
+above, and a step that has asked only for the policy update stops with the
+quote. After a cancel, wait a few seconds before that write, as
+[Transaction lifecycle](#transaction-lifecycle) describes.
 
 If the quote expires first:
 

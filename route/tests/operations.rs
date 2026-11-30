@@ -1199,7 +1199,8 @@ fn the_plan_counts_owner_approvals_and_gives_utc_deadlines() {
             format!("Steps: {steps}. Each is one Bloom outbox entry, so this operation needs {count}"),
             "Ask for approvals and send only here, never through Bloom's outbox".into(),
             "Have the owner approve it only if it adds this package's hash and nothing they did not intend, and otherwise cancel it".into(),
-            "Then write `confirm` again straight away to ask for the step's transaction approval: the policy update extends no deadline above".into(),
+            "Once they approve it, write `confirm` again straight away to ask for the step's transaction approval: the policy update extends no deadline above".into(),
+            "After a cancel, wait a few seconds before that write: the Broker refuses a new ceremony for a short cooldown after one".into(),
             "The deadline is status.json's expires_ms, not a step's approval.expires_ms".into(),
         ] {
             assert!(plan.contains(&line), "{steps}: {line}\n{plan}");
