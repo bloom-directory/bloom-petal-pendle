@@ -294,16 +294,18 @@ pending update, even one the package does not need, such as the owner's own
 edit, and a Petal can read neither the update nor the wallet policy. The
 approval shows the package hash as `package`. Check every change the update
 makes on the ceremony page, and approve it only if you intend all of them:
-an update made for this package adds its hash and nothing else. To drop an
-update instead, cancel it and wait a few seconds before confirming, longer
-after repeated cancels: the Broker refuses a new ceremony for a short
-cooldown after each cancel, which ends the step unsent on Bloom 0.4.x and
-returns a temporary error on Bloom 0.5. A cancel made on the ceremony page
-can instead leave the entry pending, with the next confirm denied while Bloom
-catches up; confirm again. Once Bloom has asked for a step's transaction approval, a
-wallet-policy update it hands back does not replace it: `confirm` names the
-update and records nothing, so the transaction approval still lets the step
-continue after the quote expires. After an install that changes the hash,
+an update made for this package adds its hash and nothing else, except that
+while the wallet keeps the policy it was created with, Bloom also adds the
+Petals and destinations chosen at setup. To drop an update instead, cancel
+it and wait a few seconds before confirming, longer after repeated cancels:
+the Broker refuses a new ceremony for a short cooldown after each cancel,
+which ends the step unsent on Bloom 0.4.x and returns a temporary error on
+Bloom 0.5. A cancel made on the ceremony page can instead leave the entry
+pending, with the next confirm denied while Bloom catches up; confirm again.
+Once Bloom has asked for a step's transaction approval, a wallet-policy
+update it hands back does not replace it: `confirm` names the update and
+records nothing, so the transaction approval still lets the step continue
+after the quote expires. After an install that changes the hash,
 the first `confirm` of a step staged after it asks for the update, under
 `/wallets/<wallet>/policy-updates/pending/<action_id>/`. Staging does not.
 Bloom lets only the build that staged an entry inspect or confirm it, so
@@ -458,9 +460,9 @@ If the quote expires first:
   complete its ceremony and write `confirm` to the Petal's `confirm.json`
   again. If the ceremony lapsed, that write asks Bloom for a fresh one for the
   same entry. If the owner declined it, write nothing more, and create a new
-  intent only once the step is `failed`. When the step is an approval or a reset, the operation stops
-  after it, since the execution is never staged, and the allowance that step
-  set stays.
+  intent only once the step is `failed`. When the step is an approval or a
+  reset, the operation stops after it, since the execution is never staged,
+  and the allowance that step set stays.
 - Otherwise `confirm` refuses with `quote expired`, and status shows
   `expired`. Expiry does not cancel a submitted transaction or revoke an
   allowance. Reconcile the earlier steps in `status.json` first, then:

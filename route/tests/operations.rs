@@ -1200,6 +1200,8 @@ fn the_plan_counts_owner_approvals_and_gives_utc_deadlines() {
             "Ask for approvals and send only here, never through Bloom's outbox".into(),
             "Write the second straight after the first, while no other ceremony is open on this wallet".into(),
             "If the owner declines a step's transaction approval, write no more `confirm` for that step".into(),
+            "Create a new intent only once status.json shows that step failed".into(),
+            "Bloom also adds the Petals and destinations chosen at setup".into(),
             "Have the owner approve it only if they intend every change it makes, and otherwise cancel it".into(),
             "Once they approve it, write `confirm` again straight away to ask for the step's transaction approval: the policy update extends no deadline above".into(),
             "After a cancel, wait a few seconds before that write, longer after repeated cancels".into(),
@@ -4422,7 +4424,7 @@ fn a_wallet_policy_update_never_replaces_a_requested_transaction_approval() {
     h.approval_action = "owner-edit".into();
     assert_eq!(
         workflow::confirm(&mut h, ARB, &account(), BUY, "one", b"confirm", PKG).unwrap_err(),
-        "Bloom asks for wallet-policy update owner-edit, under /wallets/alice/policy-updates/pending/, before it uses this step's transaction approval; approve or cancel that update on its page, wait a few seconds after a cancel, then confirm again"
+        "Bloom asks for wallet-policy update owner-edit, under /wallets/alice/policy-updates/pending/, before it uses this step's transaction approval; have the owner approve that update on its page only if they intend every change it makes, and otherwise cancel it; wait a few seconds after a cancel, then confirm again"
     );
     // The quote lapses meanwhile; the requested approval still lets the step
     // continue, and the approved entry is sent.
