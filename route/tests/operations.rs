@@ -1197,7 +1197,7 @@ fn the_plan_counts_owner_approvals_and_gives_utc_deadlines() {
         for line in [
             format!("Quote expires at: {expires} ({} ms)", d.expires_ms),
             format!("Steps: {steps}. Each is one Bloom outbox entry, so this operation needs {count}"),
-            "Ask for approvals and send only here, never through Bloom's outbox".into(),
+            "Ask for approvals and send only through this operation's confirm.json, never through Bloom's outbox".into(),
             "Write the second straight after the first, while no other ceremony is open on this wallet".into(),
             "If the owner declines a step's transaction approval, write no more `confirm` for that step".into(),
             "Create a new intent only once status.json shows that step failed".into(),

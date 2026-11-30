@@ -429,8 +429,8 @@ mined, and the last must be staged with its approval asked for; only the last
 ceremony can finish later. Each earlier ceremony therefore has its own
 deadline: `plan.md` leaves a minute, or two on Ethereum, for each later step
 to be sent and mined and the next staged. The owner's time on any ceremony
-before the last comes out of that too, so have them approve each as soon as
-it opens. With three steps, the first
+after the first and before the last comes out of that too, so have them
+approve each as soon as it opens. With three steps, the first
 ceremony is due two minutes before expiry and the second one minute before
 (four and two on Ethereum). The quote's deadline is the operation's
 `expires_ms` in `status.json`. A step's `approval.expires_ms` is the
