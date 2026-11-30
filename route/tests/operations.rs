@@ -1198,9 +1198,11 @@ fn the_plan_counts_owner_approvals_and_gives_utc_deadlines() {
             format!("Quote expires at: {expires} ({} ms)", d.expires_ms),
             format!("Steps: {steps}. Each is one Bloom outbox entry, so this operation needs {count}"),
             "Ask for approvals and send only here, never through Bloom's outbox".into(),
-            "Have the owner approve it only if it adds this package's hash and nothing they did not intend, and otherwise cancel it".into(),
+            "Write the second straight after the first, while no other ceremony is open on this wallet".into(),
+            "If the owner declines a step's transaction approval, write no more `confirm` for that step".into(),
+            "Have the owner approve it only if they intend every change it makes, and otherwise cancel it".into(),
             "Once they approve it, write `confirm` again straight away to ask for the step's transaction approval: the policy update extends no deadline above".into(),
-            "After a cancel, wait a few seconds before that write: the Broker refuses a new ceremony for a short cooldown after one".into(),
+            "After a cancel, wait a few seconds before that write, longer after repeated cancels".into(),
             "The deadline is status.json's expires_ms, not a step's approval.expires_ms".into(),
         ] {
             assert!(plan.contains(&line), "{steps}: {line}\n{plan}");
@@ -2285,6 +2287,8 @@ const MAYBE_SENT: &str = "Bloom no longer sends an outbox step but may have broa
 const EXPIRED: &str = "quote expired; reconcile prior steps and create a new reviewed intent";
 /// The expiry refusal for an operation whose staged step was never sent.
 const EXPIRED_STAGED: &str = "quote expired; reconcile prior steps and create a new reviewed intent; first discard its unsent outbox entry by writing `cancel` to /wallets/alice/0/chains/arbitrum/outbox/pending/1-tx/confirm";
+/// The expiry refusal for a staged step the Petal names no discard for.
+const EXPIRED_MAY_SIGN: &str = "quote expired; Bloom may be signing this step's outbox entry, so reconcile prior steps and create a new reviewed intent only once status.json shows the step failed; if it shows it submitted, broadcast_unknown or confirmed, check its hash on chain first";
 /// The package hash the confirm routes pass from their context.
 const PKG: &str = petal::testing::PACKAGE_HASH;
 const TAMPERED: &str = "operation steps do not match the reviewed intent";
@@ -2502,7 +2506,7 @@ fn status_names_the_pending_owner_approval() {
     h.now += 300_001;
     assert_eq!(
         workflow::confirm(&mut h, ARB, &account(), BUY, "one", b"confirm", PKG).unwrap_err(),
-        EXPIRED
+        EXPIRED_MAY_SIGN
     );
 }
 #[test]
@@ -2569,6 +2573,48 @@ fn only_a_requested_transaction_approval_outlives_the_quote() {
             .state,
         "approval_required"
     );
+    h.now += 300_001;
+    h.approved = true;
+    workflow::confirm(&mut h, ARB, &account(), BUY, "one", b"confirm", PKG).unwrap();
+    assert_eq!(h.mined, BTreeSet::from(["1-tx".into()]));
+}
+#[test]
+fn an_approval_granted_outside_the_petal_holds_back_a_new_intent() {
+    // The owner approved a ceremony opened through Bloom's outbox, which the
+    // Petal never recorded. After expiry Bloom may be signing the entry, so
+    // the refusal names no discard and says to wait for the step to fail.
+    let mut h = Fake::default();
+    workflow::create(&mut h, ARB, &account(), BUY, "one", &body()).unwrap();
+    workflow::confirm(&mut h, ARB, &account(), BUY, "one", b"confirm", PKG).unwrap();
+    h.files.insert(
+        outbox_path(ARB, "pending", "1-tx", "approval_challenge.json"),
+        json!({"state": "active"}).to_string().into_bytes(),
+    );
+    h.now += 300_001;
+    let confirms = h.confirms.len();
+    assert_eq!(
+        workflow::confirm(&mut h, ARB, &account(), BUY, "one", b"confirm", PKG).unwrap_err(),
+        EXPIRED_MAY_SIGN
+    );
+    assert_eq!(h.confirms.len(), confirms);
+}
+#[test]
+fn asking_again_after_a_policy_approval_outlives_the_quote() {
+    // Bloom first hands back the wallet-policy update.
+    let mut h = Fake {
+        approval_action: "policy-update".into(),
+        ..Fake::default()
+    };
+    staged_with_approval(&mut h);
+    let d = workflow::reconcile(&mut h, ARB, &account(), BUY, "one").unwrap();
+    assert_eq!(d.steps[0].approval.as_ref().unwrap().kind, "wallet_policy");
+    // Once the owner approves it, the next write asks for the transaction
+    // approval, as plan.md says to.
+    h.approval_action = "pending-action".into();
+    workflow::confirm(&mut h, ARB, &account(), BUY, "one", b"confirm", PKG).unwrap();
+    let d = workflow::reconcile(&mut h, ARB, &account(), BUY, "one").unwrap();
+    assert_eq!(d.steps[0].approval.as_ref().unwrap().kind, "transaction");
+    // That approval lets the step finish after the quote expires.
     h.now += 300_001;
     h.approved = true;
     workflow::confirm(&mut h, ARB, &account(), BUY, "one", b"confirm", PKG).unwrap();
