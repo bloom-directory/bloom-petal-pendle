@@ -420,9 +420,10 @@ ceremony. Give the owner the `ceremony_url` in the approval's
 transaction approval, and under
 `/wallets/<wallet>/policy-updates/pending/<action_id>/` for a policy update.
 `plan.md` gives both paths. A ceremony that lapses needs the second write
-again. When the owner declines one, the entry's `approval_challenge.json`
-shows the state `cancelled`: write `cancel` to the entry's `confirm` file,
-which discards it unsent, and create a new intent only if the owner asks.
+again. When the owner declines a step's transaction approval, that step's
+outbox `approval_challenge.json` shows the state `cancelled`: write `cancel`
+to the same entry's `confirm` file, which discards it unsent, and create a new
+intent only if the owner asks.
 Writing `confirm` instead asks the owner again on Bloom 0.5.2 and earlier,
 and nothing else frees the entry's nonce until Bloom expires it, an hour
 after staging by default. Write the second straight after the first: only a
@@ -467,9 +468,11 @@ owner approve it only if they intend every change it makes, and otherwise
 cancel it. Once they approve it, write `confirm` again straight away to ask
 for the step's transaction approval: the policy update extends no deadline
 above, and a step that has asked only for the policy update stops with the
-quote. After a cancel, wait a few seconds before that write, and if it is
-denied, wait and write it again: Bloom kept the entry, as
-[Transaction lifecycle](#transaction-lifecycle) describes.
+quote. After a cancel, wait a few seconds before that write, and if its
+refusal says Bloom kept the entry, wait and write it again, as
+[Transaction lifecycle](#transaction-lifecycle) describes. If the owner
+cancelled an update that added this package's hash, that write proposes it
+again: ask them first.
 
 If the quote expires first:
 
