@@ -1201,11 +1201,12 @@ fn the_plan_counts_owner_approvals_and_gives_utc_deadlines() {
             "Write the second straight after the first, while no other ceremony is open on this wallet".into(),
             "Give the owner the ceremony_url in approval_challenge.json, under /wallets/alice/0/chains/arbitrum/outbox/pending/<outbox_id>/ for a step's transaction approval and under /wallets/alice/policy-updates/pending/<action_id>/ for a wallet-policy update".into(),
             "If the step's /wallets/alice/0/chains/arbitrum/outbox/pending/<outbox_id>/approval_challenge.json shows the state cancelled, the owner declined its transaction approval: write `cancel` to /wallets/alice/0/chains/arbitrum/outbox/pending/<outbox_id>/confirm to discard the unsent entry, and create a new intent only if the owner asks".into(),
+            "Before telling the owner the count, read /wallets/alice/policy.json and /wallets/alice/policy-updates/pending/: if allowed_petal_packages lacks this package's hash or an update is pending, Bloom first asks for a wallet-policy update, one more approval".into(),
             "Have the owner approve it only if they intend every change it makes, and otherwise cancel it".into(),
             "Once they approve it, write `confirm` again straight away to ask for the step's transaction approval: a step that has asked only for the policy update stops with the quote".into(),
-            "After a cancel, wait a few seconds before that write, longer after repeated cancels, and if its refusal says Bloom kept the entry, wait and write it again".into(),
+            "After a cancel, wait a few seconds before that write, longer after repeated cancels, and if its refusal says Bloom kept the entry or to retry after a delay, wait and write it again".into(),
             "If the owner cancelled an update that added this package's hash, that write proposes it again: ask them first".into(),
-            "The deadline is status.json's expires_ms, not a step's approval.expires_ms".into(),
+            "The quote's deadline is status.json's expires_ms, not a step's approval.expires_ms".into(),
         ] {
             assert!(plan.contains(&line), "{steps}: {line}\n{plan}");
         }

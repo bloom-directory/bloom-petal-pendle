@@ -57,8 +57,10 @@ asked for through the Petal lets an unsent step outlive them. Never tell an
 agent to send a Petal step through Bloom's outbox instead, since that skips
 the Petal's rechecks. `plan.md` gives these rules with the operation's own
 numbers, and the README's "Steps, owner approvals and the deadline" is their
-only other copy: keep the two and the `confirm.json` read bodies agreeing, and
-link to that section rather than repeating it.
+only other full copy. The README's Transaction lifecycle section and the
+confirm refusals repeat parts of them: keep all of these and the
+`confirm.json` read bodies agreeing, and link to that section rather than
+repeating more of it.
 
 An accepted write, API quote or successful simulation is not execution proof.
 Unknown staging/submission outcomes require reconciliation. Never generate a

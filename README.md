@@ -302,16 +302,16 @@ Petals and destinations chosen at setup. To drop an update instead, cancel
 it and wait a few seconds before confirming, longer after repeated cancels:
 the Broker refuses a new ceremony for a short cooldown after each cancel. A
 confirm during it that asks for the transaction approval ends the step
-unsent on Bloom 0.4.x. Bloom 0.5 keeps the entry, but the confirm can read
-as denied, for example when it proposes this package's policy update again:
-wait and confirm again. A cancel made on the ceremony page can instead leave
-the entry pending, with the next confirm denied while Bloom catches up;
-confirm again.
-Once Bloom has asked for a step's transaction approval, a wallet-policy
-update it hands back does not replace it: `confirm` names the update and
-records nothing, so the transaction approval still lets the step continue
-after the quote expires. After an install that changes the hash,
-the first `confirm` of a step staged after it asks for the update, under
+unsent on Bloom 0.4.x. Bloom 0.5 keeps the entry: the refusal says to retry
+after a delay, or reads as denied when the confirm proposes this package's
+policy update again. Wait and confirm again. A cancel made on the ceremony
+page can instead leave the entry pending, with the next confirm denied while
+Bloom catches up; confirm again. Once Bloom has asked for a step's
+transaction approval, a wallet-policy update it hands back does not replace
+it: `confirm` names the update and records nothing, so the transaction
+approval still lets the step continue after the quote expires. After an
+install that changes the hash, the first `confirm` of a step staged after it
+asks for the update, under
 `/wallets/<wallet>/policy-updates/pending/<action_id>/`. Staging does not.
 Bloom lets only the build that staged an entry inspect or confirm it, so
 finish operations before installing another build, or reinstall the build
@@ -469,8 +469,9 @@ cancel it. Once they approve it, write `confirm` again straight away to ask
 for the step's transaction approval: the policy update extends no deadline
 above, and a step that has asked only for the policy update stops with the
 quote. After a cancel, wait a few seconds before that write, and if its
-refusal says Bloom kept the entry, wait and write it again, as
-[Transaction lifecycle](#transaction-lifecycle) describes. If the owner
+refusal says Bloom kept the entry or to retry after a delay, wait and write it
+again, as [Transaction lifecycle](#transaction-lifecycle) describes. If the
+owner
 cancelled an update that added this package's hash, that write proposes it
 again: ask them first.
 
@@ -495,10 +496,12 @@ If the quote expires first:
     `/wallets/<wallet>/<index>/chains/<chain>/outbox/pending/<id>/confirm`,
     write `cancel` there, then create a new intent.
   - When the refusal names none, Bloom may be signing the entry, for example
-    after a ceremony opened outside the Petal, and refuses to discard it.
-    Keep reading `status.json`, and create a new intent only once the step
-    is `failed`: Bloom expired it unsent, by default an hour after staging,
-    and keeps an entry it may have signed until that is settled. If the step
+    after a ceremony opened outside the Petal was approved. If the entry's
+    `approval_challenge.json` shows `cancelled`, the owner declined it:
+    discard it with `cancel`, as above. Otherwise keep reading
+    `status.json`, and create a new intent only once the step is `failed`:
+    Bloom expired it unsent, by default an hour after staging, and keeps an
+    entry it may have signed until that is settled. If the step
     becomes `submitted`, `broadcast_unknown` or `confirmed`, check its
     transaction hash on chain first: the trade may already have gone out.
   - Never send the step through Bloom's outbox instead. Up to Bloom 0.5.2
