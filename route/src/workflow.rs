@@ -1175,7 +1175,7 @@ fn refusal_detail<H: Host>(
     }
     Some(
         if denied {
-            "Bloom kept the entry. It denies without discarding when this route may not use it (an entry staged by another build or another account, a missing write permit, an unavailable outbox, or a Broker eligibility failure), when a wallet-policy approval is pending, or when an owner approval cannot be used; inspect the outbox entry and the wallet's policy updates"
+            "Bloom kept the entry. It denies without discarding when this route may not use it (an entry staged by another build or another account, a missing write permit, an unavailable outbox, or a Broker eligibility failure), when a wallet-policy approval is pending, during the Broker's cooldown after a cancel, or when an owner approval cannot be used; inspect the outbox entry and the wallet's policy updates, and after a cancel wait a few seconds and confirm again"
         } else {
             "Bloom gave no reason the Petal can show; inspect the outbox entry"
         }
@@ -1385,6 +1385,15 @@ pub fn utc(ms: u64) -> String {
 
 pub fn plan(draft: &Draft) -> String {
     let expires = utc(draft.expires_ms);
+    // Where Bloom shows each approval's ceremony link, and where a declined
+    // step's unsent entry is discarded.
+    let outbox = format!(
+        "/wallets/{}/{}/chains/{}/outbox/pending",
+        draft.wallet,
+        draft.account,
+        draft.chain.name()
+    );
+    let policy_updates = format!("/wallets/{}/policy-updates/pending", draft.wallet);
     let steps: Vec<&str> = draft.steps.iter().map(|step| step.kind.as_str()).collect();
     // Each ceremony before the last needs time, for its own step and every
     // later one but the last, to send and mine that step and to stage the
@@ -1403,7 +1412,7 @@ pub fn plan(draft: &Draft) -> String {
             "this operation needs 1 owner approval: tell the owner to expect it. Ask for it with the second write below before {expires}; the owner may then finish the ceremony later, while Bloom keeps it open."
         ),
         n => format!(
-            "this operation needs {n} owner approvals, one per step. Tell the owner how many to expect, and to finish {}; the last may finish later, while Bloom keeps it open. A step is staged only after the one before it has mined, and nothing new is staged after {expires}, so by then every step but the last must be approved and mined, and the last staged with its approval asked for. Each deadline leaves {margin} per later step to send and mine it and to stage the next, and that includes the owner's time on any ceremony after the first and before the last, so have them approve each as soon as it opens.",
+            "this operation needs {n} owner approvals, one per step. Tell the owner how many to expect, and to finish {}; the last may finish later, while Bloom keeps it open. A step is staged only after the one before it has mined, and nothing new is staged after {expires}, so by then every step but the last must be approved and mined, and the last staged with its approval asked for. Each deadline leaves {margin} per later step to send and mine it and to stage the next, and that includes the owner's time on any ceremony after the first and before the last, so have them approve each as soon as it opens. If a ceremony will miss its deadline, still finish its step, then draft again: the new draft starts from the allowance that step set and needs fewer approvals.",
             (1..n)
                 .map(|ceremony| format!("ceremony {ceremony} by {}", due(ceremony)))
                 .collect::<Vec<_>>()
@@ -1411,7 +1420,7 @@ pub fn plan(draft: &Draft) -> String {
         ),
     };
     format!(
-        "# Pendle {}\n\nWallet/account: {}/{}\nChain: {} ({})\nOwner/receiver: {}\nMarket: {}\nMaturity: {}\nInput token: {}\nInput base units: {}\nOutput token: {}\nExpected output base units (API estimate): {}\nMinimum output enforced in calldata: {}\nPrice impact (API estimate): {}\nQuote expires at: {expires} ({} ms)\nAccounting asset: {} ({})\nUnderlying asset: {} ({})\n\nThe input and output tokens are checked onchain, and their decimals are read from them. Symbols, the maturity date and the accounting and underlying assets are as Pendle reports them.\n\nSteps: {}. Each is one Bloom outbox entry, so {deadline}\n\nEach step usually takes three writes of `confirm` to this operation's confirm.json: the first stages it, the second asks Bloom to send it and gets the owner approval it needs, and the third sends it after the ceremony. Write the second straight after the first, while no other ceremony is open on this wallet: the Broker allows one at a time. If the owner declines a step's transaction approval, write no more `confirm` for that step: Bloom would open a new ceremony for it. Create a new intent only once status.json shows that step failed. Ask for approvals and send only through this operation's confirm.json, never through Bloom's outbox: this operation records only the approvals asked for there, and the outbox skips its rechecks. If Bloom first asks for a wallet-policy update, that is one more approval, due by the step's own deadline. Have the owner approve it only if they intend every change it makes, and otherwise cancel it: an update made for this package adds its hash and nothing else, except that while the wallet keeps the policy it was created with, Bloom also adds the Petals and destinations chosen at setup. Once they approve it, write `confirm` again straight away to ask for the step's transaction approval: the policy update extends no deadline above, and a step that has asked only for the policy update stops with the quote. After a cancel, wait a few seconds before that write, longer after repeated cancels: the Broker refuses a new ceremony for a short cooldown after each. If a cancel made on the ceremony page leaves that write denied while Bloom catches up, write it again. The deadline is status.json's expires_ms, not a step's approval.expires_ms, which is the ceremony's own and can be later. Inspect status.json between writes. A successful receipt is execution evidence, not an independent APY or redemption-value guarantee. Router: {}.\n",
+        "# Pendle {}\n\nWallet/account: {}/{}\nChain: {} ({})\nOwner/receiver: {}\nMarket: {}\nMaturity: {}\nInput token: {}\nInput base units: {}\nOutput token: {}\nExpected output base units (API estimate): {}\nMinimum output enforced in calldata: {}\nPrice impact (API estimate): {}\nQuote expires at: {expires} ({} ms)\nAccounting asset: {} ({})\nUnderlying asset: {} ({})\n\nThe input and output tokens are checked onchain, and their decimals are read from them. Symbols, the maturity date and the accounting and underlying assets are as Pendle reports them.\n\nSteps: {}. Each is one Bloom outbox entry, so {deadline}\n\nEach step usually takes three writes of `confirm` to this operation's confirm.json: the first stages it, the second asks Bloom to send it and gets the owner approval it needs, and the third sends it after the ceremony. Write the second straight after the first, while no other ceremony is open on this wallet. Ask for approvals and send only through this operation's confirm.json, never through Bloom's outbox. Give the owner the ceremony_url in approval_challenge.json, under {outbox}/<outbox_id>/ for a step's transaction approval and under {policy_updates}/<action_id>/ for a wallet-policy update. If a step's file there shows the state cancelled, the owner declined it: write `cancel` to {outbox}/<outbox_id>/confirm to discard the unsent entry, and create a new intent only if the owner asks. If Bloom first asks for a wallet-policy update, that is one more approval, due by the step's own deadline. Have the owner approve it only if they intend every change it makes, and otherwise cancel it. Once they approve it, write `confirm` again straight away to ask for the step's transaction approval: a step that has asked only for the policy update stops with the quote. After a cancel, wait a few seconds before that write, longer after repeated cancels. If the write is denied, Bloom kept the entry: wait and write it again. The deadline is status.json's expires_ms, not a step's approval.expires_ms, which is the ceremony's own and can be later. Inspect status.json between writes. A successful receipt is execution evidence, not an independent APY or redemption-value guarantee. Router: {}.\n",
         draft.operation.name(),
         draft.wallet,
         draft.account,

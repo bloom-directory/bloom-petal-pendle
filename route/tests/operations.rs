@@ -1199,12 +1199,11 @@ fn the_plan_counts_owner_approvals_and_gives_utc_deadlines() {
             format!("Steps: {steps}. Each is one Bloom outbox entry, so this operation needs {count}"),
             "Ask for approvals and send only through this operation's confirm.json, never through Bloom's outbox".into(),
             "Write the second straight after the first, while no other ceremony is open on this wallet".into(),
-            "If the owner declines a step's transaction approval, write no more `confirm` for that step".into(),
-            "Create a new intent only once status.json shows that step failed".into(),
-            "Bloom also adds the Petals and destinations chosen at setup".into(),
+            "Give the owner the ceremony_url in approval_challenge.json, under /wallets/alice/0/chains/arbitrum/outbox/pending/<outbox_id>/ for a step's transaction approval and under /wallets/alice/policy-updates/pending/<action_id>/ for a wallet-policy update".into(),
+            "If a step's file there shows the state cancelled, the owner declined it: write `cancel` to /wallets/alice/0/chains/arbitrum/outbox/pending/<outbox_id>/confirm to discard the unsent entry, and create a new intent only if the owner asks".into(),
             "Have the owner approve it only if they intend every change it makes, and otherwise cancel it".into(),
-            "Once they approve it, write `confirm` again straight away to ask for the step's transaction approval: the policy update extends no deadline above".into(),
-            "After a cancel, wait a few seconds before that write, longer after repeated cancels".into(),
+            "Once they approve it, write `confirm` again straight away to ask for the step's transaction approval: a step that has asked only for the policy update stops with the quote".into(),
+            "After a cancel, wait a few seconds before that write, longer after repeated cancels. If the write is denied, Bloom kept the entry: wait and write it again".into(),
             "The deadline is status.json's expires_ms, not a step's approval.expires_ms".into(),
         ] {
             assert!(plan.contains(&line), "{steps}: {line}\n{plan}");
@@ -1214,6 +1213,11 @@ fn the_plan_counts_owner_approvals_and_gives_utc_deadlines() {
         assert_eq!(plan.contains("every step but the last"), several, "{plan}");
         assert_eq!(
             plan.contains("Each deadline leaves a minute per later step"),
+            several,
+            "{plan}"
+        );
+        assert_eq!(
+            plan.contains("If a ceremony will miss its deadline, still finish its step, then draft again: the new draft starts from the allowance that step set and needs fewer approvals"),
             several,
             "{plan}"
         );
@@ -3970,7 +3974,7 @@ fn a_refused_confirm_says_what_bloom_did() {
     );
     assert_eq!(
         refusal("denied"),
-        "Bloom denied the transaction: Bloom kept the entry. It denies without discarding when this route may not use it (an entry staged by another build or another account, a missing write permit, an unavailable outbox, or a Broker eligibility failure), when a wallet-policy approval is pending, or when an owner approval cannot be used; inspect the outbox entry and the wallet's policy updates"
+        "Bloom denied the transaction: Bloom kept the entry. It denies without discarding when this route may not use it (an entry staged by another build or another account, a missing write permit, an unavailable outbox, or a Broker eligibility failure), when a wallet-policy approval is pending, during the Broker's cooldown after a cancel, or when an owner approval cannot be used; inspect the outbox entry and the wallet's policy updates, and after a cancel wait a few seconds and confirm again"
     );
     assert_eq!(
         refusal("plain"),
