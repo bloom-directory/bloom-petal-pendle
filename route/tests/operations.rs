@@ -3901,6 +3901,38 @@ fn a_refused_inspect_reads_the_steps_own_entry() {
     );
 }
 #[test]
+fn a_declined_entry_with_a_send_attempt_names_no_discard() {
+    // A send attempt may have signed or broadcast the entry, so even a
+    // declined approval does not make it safe to discard.
+    for marker in [
+        "broadcast_attempted.json",
+        "replacement_broadcast_attempted.json",
+        "cancel_broadcast_attempted.json",
+        "reconcile_ambiguous.json",
+    ] {
+        let mut h = Fake {
+            dedupe: true,
+            ..Fake::default()
+        };
+        for id in ["one", "two"] {
+            workflow::create(&mut h, ARB, &account(), BUY, id, &body()).unwrap();
+        }
+        workflow::confirm(&mut h, ARB, &account(), BUY, "one", b"confirm", PKG).unwrap();
+        h.files.insert(
+            outbox_path(ARB, "pending", "1-tx", "approval_challenge.json"),
+            json!({"state": "cancelled"}).to_string().into_bytes(),
+        );
+        h.files.insert(
+            outbox_path(ARB, "pending", "1-tx", marker),
+            json!({"tx_hash": "0xmaybe"}).to_string().into_bytes(),
+        );
+        let refusal =
+            workflow::confirm(&mut h, ARB, &account(), BUY, "two", b"confirm", PKG).unwrap_err();
+        assert!(!refusal.contains("cancel` to"), "{marker}: {refusal}");
+        assert!(!refusal.contains("declined"), "{marker}: {refusal}");
+    }
+}
+#[test]
 fn shared_entry_advice_follows_the_holders_approval() {
     let refusal = |state: &str| {
         let mut h = Fake {

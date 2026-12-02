@@ -270,9 +270,10 @@ replacement or cancel for it, or will not resend a lost reply.
 Discarding means writing `cancel` to the entry's `confirm` file in Bloom's
 outbox. Bloom 0.4.1 discards whatever is written there, and keeps its
 signing state private, so the Petal names that file only for an entry with
-no send attempt whose owner approval, if any, still awaits its ceremony
-(`approval_challenge.json` in state `awaiting_ceremony`). Later Bloom
-refuses to discard an entry that may have been signed.
+no send attempt whose owner approval, if any, still awaits its ceremony or
+was declined (`approval_challenge.json` in state `awaiting_ceremony` or
+`cancelled`): a declined approval never became active. Later Bloom refuses
+to discard an entry that may have been signed.
 
 Operations that spend the same token share the router's allowance, and one
 exact approval replaces another, so run them one at a time. `confirm`
