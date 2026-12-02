@@ -88,7 +88,7 @@ All paths below are relative to `/petals/pendle/`:
 | `<chain>/accounts/<wallet>/<index>/portfolio.json` | Pendle's indexed positions for the selected account address on this chain |
 | `<chain>/<operation>/<wallet>/<index>/<id>/draft.json` | Write a new immutable quote; read the input schema |
 | `<chain>/<operation>/<wallet>/<index>/<id>/plan.md` | Review inputs, receiver, minima, expiry and transaction steps |
-| `<chain>/<operation>/<wallet>/<index>/<id>/confirm.json` | Write exactly `confirm` to advance one outbox step |
+| `<chain>/<operation>/<wallet>/<index>/<id>/confirm.json` | Write exactly `confirm` to move the next outbox step on: stage it, ask for its owner approval, then send it |
 | `<chain>/<operation>/<wallet>/<index>/<id>/status.json` | Reconcile existing outbox entries; never submit on read |
 
 Operations are `buy-pt`, `sell-pt` and `redeem-pt`. Choose the chain and the
@@ -148,7 +148,16 @@ Draft body (all amounts are decimal strings in base units):
 
 `token` is the input asset for buys and output asset for sells/redemptions.
 SY is supported directly. Other ERC-20s must be native inputs/outputs of that
-market's SY wrapper. Slippage is 1–100 bps; price impact ceiling is 0–300 bps.
+market's SY wrapper: one of its `inputTokens` for a buy, one of its
+`outputTokens` for a sell or redemption. A draft checks them against the SY's
+own `getTokensIn()` or `getTokensOut()` onchain, and a refusal names the
+tokens the SY accepts or pays out, leaving out the native token's zero
+address, which the Petal refuses. A sell or redemption pays out nothing else,
+so an exit can land in a different asset from the one the PT was bought with.
+On Base, PT-yUTY's SY accepts USDC, UTY and yUTY but pays out only yUTY: a PT
+bought with USDC sells back into yUTY, and getting USDC again takes a separate
+swap.
+Slippage is 1–100 bps; price impact ceiling is 0–300 bps.
 The ceiling bounds the size of the impact Pendle reports, which is negative
 for an adverse move. Pendle reports a few bps even for small trades, and
 about a ten-millionth for a matured redemption, so a ceiling under about 5
@@ -204,12 +213,15 @@ not list the router, the token or the PT instead. Bloom takes a contract
 call's target as its destination, so any staged call to a listed contract
 would pass, from another Petal or the agent's own raw transaction.
 
-The plan contains exact-amount token approval steps only when allowance is
-insufficient. A nonzero insufficient allowance is reset first. Each write to
-`confirm.json` advances one step through Bloom's outbox. Complete the owner
-approval shown by Bloom, then retry the same path. Do not confirm the entry
-through its own `confirm` file in Bloom's outbox: that sends it without the
-Petal's curated-list, factory, maturity and allowance rechecks. Before 0.5.1,
+Read
+[Steps, owner approvals and the deadline](#steps-owner-approvals-and-the-deadline)
+before the first `confirm`: it gives the steps, their owner approvals and
+their deadlines. Complete the owner approval shown by Bloom, then retry the
+same path. Do not confirm the entry through its own `confirm` file in Bloom's
+outbox: up to Bloom 0.5.2 that sends it without the Petal's curated-list,
+factory, maturity and allowance rechecks, and
+[bloom#555](https://github.com/bloom-directory/bloom/pull/555), planned for
+0.5.3, refuses it. Before 0.5.1,
 Bloom's agent guide and the `retry_path` in the entry's
 `approval_challenge.json` said to do exactly that
 ([bloom#476](https://github.com/bloom-directory/bloom/issues/476)). From
@@ -235,8 +247,9 @@ a denial, or gave no reason the Petal can show. A refusal for a step Bloom
 may already have sent says so: check its hash on chain before creating a
 new intent.
 `status.json` is not cached: every read reconciles with the outbox and
-derives the operation's `state` from its steps. It is `prepared` or `staged`
-when the next `confirm` stages or sends a step, `approval_required` while an
+derives the operation's `state` from its steps. It is `prepared` when the
+next `confirm` stages a step, `staged` when it asks for that step's owner
+approval or sends it, `approval_required` while an
 owner approval is pending, `submitted` while a transaction is in flight and
 `expired` once the quote has expired and no step can continue.
 
@@ -257,9 +270,10 @@ replacement or cancel for it, or will not resend a lost reply.
 Discarding means writing `cancel` to the entry's `confirm` file in Bloom's
 outbox. Bloom 0.4.1 discards whatever is written there, and keeps its
 signing state private, so the Petal names that file only for an entry with
-no send attempt whose owner approval, if any, still awaits its ceremony
-(`approval_challenge.json` in state `awaiting_ceremony`). Later Bloom
-refuses to discard an entry that may have been signed.
+no send attempt whose owner approval, if any, still awaits its ceremony or
+was declined (`approval_challenge.json` in state `awaiting_ceremony` or
+`cancelled`): a declined approval never became active. Later Bloom refuses
+to discard an entry that may have been signed.
 
 Operations that spend the same token share the router's allowance, and one
 exact approval replaces another, so run them one at a time. `confirm`
@@ -270,8 +284,9 @@ revert. After a refusal, discard the staged swap if the refusal says so,
 then create a new intent: an entry left pending holds its nonce, and Bloom
 stages later transactions behind it. The Broker also allows one live
 ceremony per wallet, and at most 12 new ones in five minutes, whatever the
-token: a transaction ceremony it refuses to open ends the step unsent, while
-a refused wallet-policy ceremony leaves the entry pending.
+token. On Bloom 0.4.x a transaction ceremony it refuses to open ends the
+step unsent; Bloom 0.5 keeps the entry, and a later `confirm` asks again. A
+refused wallet-policy ceremony leaves the entry pending.
 
 When Bloom asks for an approval, the step's `approval` gives its action id,
 expiry and `kind`. A `transaction` approval is in the step's outbox entry. It
@@ -280,17 +295,24 @@ is `unknown` when the Petal cannot read the entry's intent. A
 list this package's hash in `allowed_petal_packages`. Bloom hands back any
 pending update, even one the package does not need, such as the owner's own
 edit, and a Petal can read neither the update nor the wallet policy. The
-approval shows the package hash as `package`: check on the ceremony page
-that the update adds it and nothing you did not intend. To drop an update
-instead, cancel it and wait a few seconds before confirming: the Broker
-refuses a new ceremony for a short cooldown after a cancel, and Bloom then
-discards the entry. A cancel made on the ceremony page can instead leave
-the entry pending, with the next confirm denied while Bloom catches up;
-confirm again. Once Bloom has asked for a step's transaction approval, a
-wallet-policy update it hands back does not replace it: `confirm` names the
-update and records nothing, so the transaction approval still lets the step
-continue after the quote expires. After an install that changes the hash,
-the first `confirm` of a step staged after it asks for the update, under
+approval shows the package hash as `package`. Check every change the update
+makes on the ceremony page, and approve it only if you intend all of them:
+an update made for this package adds its hash and nothing else, except that
+while the wallet keeps the policy it was created with, Bloom also adds the
+Petals and destinations chosen at setup. To drop an update instead, cancel
+it and wait a few seconds before confirming, longer after repeated cancels:
+the Broker refuses a new ceremony for a short cooldown after each cancel. A
+confirm during it that asks for the transaction approval ends the step
+unsent on Bloom 0.4.x. Bloom 0.5 keeps the entry: the refusal says to retry
+after a delay, or reads as denied when the confirm proposes this package's
+policy update again. Wait and confirm again. A cancel made on the ceremony
+page can instead leave the entry pending, with the next confirm denied while
+Bloom catches up; confirm again. Once Bloom has asked for a step's
+transaction approval, a wallet-policy update it hands back does not replace
+it: `confirm` names the update and records nothing, so the transaction
+approval still lets the step continue after the quote expires. After an
+install that changes the hash, the first `confirm` of a step staged after it
+asks for the update, under
 `/wallets/<wallet>/policy-updates/pending/<action_id>/`. Staging does not.
 Bloom lets only the build that staged an entry inspect or confirm it, so
 finish operations before installing another build, or reinstall the build
@@ -358,32 +380,134 @@ entry the same way.
 symbols and the maturity date are Pendle's, printed without line breaks or
 markup.
 
-Quotes expire after five minutes. After that, `confirm` stages nothing new,
-and only a step whose transaction approval Bloom already requested, or that
-Bloom may already have sent, can continue, so a ceremony that outlasts the
-quote doesn't leave an approved entry stuck in the outbox. If that ceremony
-lapsed, Bloom may open a fresh one for the same entry. A step that has only
-asked for the wallet-policy approval stops with the quote, and status shows
-`expired`. Expiry does not cancel a submitted transaction or revoke an
-allowance. An expired operation's unsent entry holds its nonce, blocking the
-account's later transactions, and Bloom hands it to an identical new intent
-until Bloom expires it an hour after staging. When `confirm`'s refusal names
-it, discard it by writing `cancel` to
-`/wallets/<wallet>/<index>/chains/<chain>/outbox/pending/<id>/confirm`; when
-it does not, Bloom may have signed it, so the Petal names no discard. Later
-Bloom refuses to discard an entry that may have been signed. Reconcile
-previous steps before creating a fresh intent. Lost stage replies are
-`staging_unknown` and never restaged. When Bloom staged the entry but the
-Petal could not claim it, status shows the outbox id and the next `confirm`
-finishes the claim. A persisted writer lock after a crash requires operator
-inspection; locks are not silently expired. The Petal exposes no force-retry
-or force-unlock route.
+Lost stage replies are `staging_unknown` and never restaged. When Bloom
+staged the entry but the Petal could not claim it, status shows the outbox id
+and the next `confirm` finishes the claim. A persisted writer lock after a
+crash requires operator inspection; locks are not silently expired. The Petal
+exposes no force-retry or force-unlock route. What happens when the quote
+expires is in
+[Steps, owner approvals and the deadline](#steps-owner-approvals-and-the-deadline).
 
 `execution_confirmed` means every step has a successful normalized Bloom
 receipt. It does not independently prove a quoted APY or output balance.
 There is no Pendle-specific Broker clear-signing reader in this release:
 the normal owner review still presents contract-call bytes. The Petal plan
 does not replace an independent Broker reader.
+
+### Steps, owner approvals and the deadline
+
+A draft decides its steps from the router's mined allowance for the token
+being spent: the input token for a buy, the PT for a sell or redemption.
+
+| Router's allowance when the draft is written | Steps | Owner approvals |
+| --- | --- | --- |
+| covers the amount | `pendle_execution` | 1 |
+| zero | `approve_input`, `pendle_execution` | 2 |
+| nonzero but short | `reset_allowance`, `approve_input`, `pendle_execution` | 3 |
+
+Each step is one outbox entry and one owner ceremony. The first trade after
+an install that changes this package's hash also needs a wallet-policy
+ceremony (see below). `plan.md` lists the steps and gives each ceremony's
+deadline as a UTC time. Before the first ceremony, tell the owner how many
+prompts to expect and by when.
+
+Each step usually takes three writes of `confirm` to the Petal's
+`confirm.json`. The first stages the entry. The second asks Bloom to send it,
+and Bloom answers with the owner approval it needs, which status shows as the
+step's `approval`, of `kind` `transaction`. The third sends it after the
+ceremony. Give the owner the `ceremony_url` in the approval's
+`approval_challenge.json`: in the step's outbox entry,
+`/wallets/<wallet>/<index>/chains/<chain>/outbox/pending/<outbox_id>/`, for a
+transaction approval, and under
+`/wallets/<wallet>/policy-updates/pending/<action_id>/` for a policy update.
+`plan.md` gives both paths. A ceremony that lapses needs the second write
+again. When the owner declines a step's transaction approval, that step's
+outbox `approval_challenge.json` shows the state `cancelled`: write `cancel`
+to the same entry's `confirm` file, which discards it unsent, and create a new
+intent only if the owner asks.
+Writing `confirm` instead asks the owner again on Bloom 0.5.2 and earlier,
+and nothing else frees the entry's nonce until Bloom expires it, an hour
+after staging by default. Write the second straight after the first: only a
+transaction approval the Petal asks for before the quote expires lets the
+step outlive it. Ask for approvals and send only through the Petal's
+`confirm.json`. The Petal records only the approvals asked for there. Up to
+Bloom 0.5.2, the owner can approve a ceremony opened through the entry's
+outbox `confirm` file or `bloom wallet confirm`, and the Petal still refuses
+the step once the quote expires; bloom#555 refuses those confirms.
+
+The quote expires five minutes after the draft is written, and those five
+minutes are one budget for the whole operation: confirming a step does not
+extend them. After expiry nothing new is staged, and only a step whose
+transaction approval Bloom has already asked for, or that Bloom may already
+have sent, continues. A step is staged only once the one before it has mined.
+So before the quote expires, every step but the last must be approved and
+mined, and the last must be staged with its approval asked for; only the last
+ceremony can finish later. Each earlier ceremony therefore has its own
+deadline: `plan.md` leaves a minute, or two on Ethereum, for each later step
+to be sent and mined and the next staged. The owner's time on any ceremony
+after the first and before the last comes out of that too, so have them
+approve each as soon as it opens. If a ceremony will miss its deadline, still
+finish its step, then draft again: the new draft starts from the allowance
+that step set and needs fewer approvals. With three steps, the first ceremony
+is due two minutes before expiry and the second one minute before (four and
+two on Ethereum). The quote's deadline is the operation's
+`expires_ms` in `status.json`. A step's `approval.expires_ms` is the
+ceremony's own: Bloom sets it up to ten minutes out and shows it on the
+ceremony page, so a ceremony finished in time for its page can still miss the
+quote.
+
+Before drafting, have the owner finish or cancel any other ceremony open on
+the wallet: the Broker allows one at a time. Read the wallet policy at
+`/wallets/<wallet>/policy.json` too. If `allowed_petal_packages` does not
+list this package's hash (`bloom petals ls` shows its first 12 characters for
+`petals/pendle/`), or an update is pending under
+`/wallets/<wallet>/policy-updates/pending/`, the first step's second write
+asks for the policy update instead of its transaction approval. Count that
+ceremony too: it is due by the step's own deadline. Bloom hands back any
+pending update, even an unrelated one such as the owner's own edit: have the
+owner approve it only if they intend every change it makes, and otherwise
+cancel it. Once they approve it, write `confirm` again straight away to ask
+for the step's transaction approval: the policy update extends no deadline
+above, and a step that has asked only for the policy update stops with the
+quote. After a cancel, wait a few seconds before that write, and if its
+refusal says Bloom kept the entry or to retry after a delay, wait and write it
+again, as [Transaction lifecycle](#transaction-lifecycle) describes. If the
+owner
+cancelled an update that added this package's hash, that write proposes it
+again: ask them first.
+
+If the quote expires first:
+
+- A step whose transaction approval Bloom has asked for can still go out:
+  complete its ceremony and write `confirm` to the Petal's `confirm.json`
+  again. If the ceremony lapsed, that write asks Bloom for a fresh one for the
+  same entry. If the owner declined it, discard the entry with `cancel`, as
+  above. When the step is an approval or a reset, the operation stops after
+  it, since the execution is never staged, and the allowance that step set
+  stays.
+- Otherwise `confirm` refuses with `quote expired`, and status shows
+  `expired`. Expiry does not cancel a submitted transaction or revoke an
+  allowance. Reconcile the earlier steps in `status.json` first, then:
+  - If the next step was never staged, nothing holds the account's nonce:
+    create a new intent. Its draft sees the allowance already set, so it
+    needs fewer steps.
+  - A staged step's unsent entry holds the account's nonce, blocking its
+    later transactions, and Bloom hands it to an identical new intent. When
+    the refusal names the file that discards it,
+    `/wallets/<wallet>/<index>/chains/<chain>/outbox/pending/<id>/confirm`,
+    write `cancel` there, then create a new intent. The refusal names it for
+    an entry with no send attempt whose approval still awaits its ceremony or
+    was declined.
+  - When the refusal names none, Bloom may be signing the entry, for example
+    after a ceremony opened outside the Petal was approved. Keep reading
+    `status.json`, and create a new intent only once the step is `failed`:
+    Bloom expired it unsent, by default an hour after staging, and keeps an
+    entry it may have signed until that is settled. If the step becomes
+    `submitted`, `broadcast_unknown` or `confirmed`, check its transaction
+    hash on chain first: the trade may already have gone out.
+  - Never send the step through Bloom's outbox instead. Up to Bloom 0.5.2
+    that skips the Petal's curated-list, factory, maturity and allowance
+    rechecks, and Pendle may have dropped the market since the quote.
 
 ## Build and local integration
 

@@ -433,17 +433,18 @@ impl Host for Fake {
             ));
             self.allowance.abi_encode()
         } else if bytes.starts_with(&getTokensInCall::SELECTOR) {
-            // The SY's own deposit tokens, as the market fixture lists them.
+            // The SY's own deposit tokens, as the market fixture lists them,
+            // the native token's zero address included.
             m.input_tokens
                 .iter()
-                .map(|t| address(&t.address))
-                .collect::<Result<Vec<_>>>()?
+                .map(|t| t.address.parse::<Address>().unwrap())
+                .collect::<Vec<_>>()
                 .abi_encode()
         } else if bytes.starts_with(&getTokensOutCall::SELECTOR) {
             m.output_tokens
                 .iter()
-                .map(|t| address(&t.address))
-                .collect::<Result<Vec<_>>>()?
+                .map(|t| t.address.parse::<Address>().unwrap())
+                .collect::<Vec<_>>()
                 .abi_encode()
         } else if bytes.starts_with(&decimalsCall::SELECTOR) {
             let to = address(p[0]["to"].as_str().unwrap())?;
@@ -1049,12 +1050,191 @@ fn native_token_drafts_are_refused() {
     assert_eq!(h.http_calls, 0);
     // The 0xEeee… placeholder for ETH is not one of the SY's tokens.
     r.token = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee".into();
-    assert_eq!(
-        draft(&mut h, &r).unwrap_err(),
-        "asset is not natively supported by this market's SY; aggregator routes are disabled"
+    assert!(
+        draft(&mut h, &r)
+            .unwrap_err()
+            .starts_with("asset is not natively supported by this market's SY; aggregator routes are disabled. The SY accepts only these tokens: itself")
     );
     assert_eq!(h.http_calls, 2, "no quote is requested");
     assert!(h.store.is_empty());
+}
+/// A token the market's SY does not take is refused before any quote, and the
+/// refusal names what the SY accepts for a buy, or pays out for an exit: an
+/// exit cannot land in anything else.
+#[test]
+fn an_unsupported_token_names_what_the_sy_takes() {
+    let other = "0x00000000000000000000000000000000000c0ffe";
+    let m = market();
+    let r = redeem_market();
+    let listed = |tokens: &[api::Token]| -> String {
+        tokens
+            .iter()
+            .map(|t| format!(", {}", t.address.to_lowercase()))
+            .collect()
+    };
+    for (chain, op, market, quote, verb, tokens) in [
+        (
+            ARB,
+            BUY,
+            m.clone(),
+            quote(),
+            "accepts",
+            listed(&m.input_tokens),
+        ),
+        (
+            ARB,
+            Operation::SellPt,
+            m.clone(),
+            sell_quote(),
+            "pays out",
+            listed(&m.output_tokens),
+        ),
+        (
+            ETH,
+            Operation::RedeemPt,
+            r.clone(),
+            redeem_quote(),
+            "pays out",
+            listed(&r.output_tokens),
+        ),
+    ] {
+        let mut h = Fake {
+            expired: op == Operation::RedeemPt,
+            market: market.clone(),
+            quote: quote.clone(),
+            ..Fake::default()
+        };
+        let request = DraftInput {
+            market: market.address.clone(),
+            token: other.into(),
+            amount: quote["inputs"][0]["amount"].as_str().unwrap().into(),
+            min_output: "1".into(),
+            slippage_bps: 10,
+            max_price_impact_bps: 100,
+        };
+        let error = workflow::create(
+            &mut h,
+            chain,
+            &account(),
+            op,
+            "one",
+            &serde_json::to_vec(&request).unwrap(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            error,
+            format!(
+                "asset is not natively supported by this market's SY; aggregator routes are disabled. The SY {verb} only these tokens: itself ({}){tokens}",
+                market.sy.address.to_lowercase()
+            ),
+            "{op:?}"
+        );
+        assert!(!tokens.is_empty(), "{op:?}");
+        assert!(h.requests.iter().all(|r| r.method != "POST"), "{op:?}");
+        assert!(h.store.is_empty(), "{op:?}");
+    }
+    // Hyperliquid's kHYPE SY also takes native HYPE, as the zero address,
+    // which a draft refuses, so the refusal does not offer it.
+    let zero = "0x0000000000000000000000000000000000000000";
+    let m = recorded_on(Chain::Hyperliquid).market;
+    assert!(m.input_tokens.iter().any(|t| t.address == zero));
+    let mut h = Fake {
+        market: m.clone(),
+        ..Fake::default()
+    };
+    let error =
+        verify_market(&mut h, Chain::Hyperliquid, &m, BUY, address(other).unwrap()).unwrap_err();
+    assert_eq!(
+        error,
+        format!(
+            "asset is not natively supported by this market's SY; aggregator routes are disabled. The SY accepts only these tokens: itself ({}), 0xfd739d4e423301ce9385c1fb8850539d657c296d",
+            m.sy.address.to_lowercase()
+        )
+    );
+}
+/// `plan.md` names the steps, says how many owner approvals they need, and
+/// gives every ceremony but the last its own UTC deadline: a minute before the
+/// quote expires for each later step, or two minutes on Ethereum.
+#[test]
+fn the_plan_counts_owner_approvals_and_gives_utc_deadlines() {
+    assert_eq!(workflow::utc(0), "1970-01-01 00:00:00 UTC");
+    assert_eq!(workflow::utc(946_684_799_000), "1999-12-31 23:59:59 UTC");
+    assert_eq!(workflow::utc(951_868_799_999), "2000-02-29 23:59:59 UTC");
+    assert_eq!(workflow::utc(1_795_606_473_000), "2026-11-25 11:34:33 UTC");
+    assert_eq!(workflow::utc(4_107_542_400_000), "2100-03-01 00:00:00 UTC");
+    for (allowance, steps) in [
+        (U256::MAX, "pendle_execution"),
+        (U256::ZERO, "approve_input, pendle_execution"),
+        (
+            U256::from(1),
+            "reset_allowance, approve_input, pendle_execution",
+        ),
+    ] {
+        let mut h = Fake {
+            allowance,
+            ..Fake::default()
+        };
+        workflow::create(&mut h, ARB, &account(), BUY, "one", &body()).unwrap();
+        let mut d = workflow::load(&mut h, ARB, &account(), BUY, "one").unwrap();
+        assert_eq!(d.expires_ms, h.now + 300_000);
+        let expires = workflow::utc(d.expires_ms);
+        let before = |ms: u64| workflow::utc(d.expires_ms - ms);
+        let count = match d.steps.len() {
+            1 => format!(
+                "1 owner approval: tell the owner to expect it. Ask for it with the second write below before {expires}"
+            ),
+            2 => format!(
+                "2 owner approvals, one per step. Tell the owner how many to expect, and to finish ceremony 1 by {}; the last",
+                before(60_000)
+            ),
+            _ => format!(
+                "3 owner approvals, one per step. Tell the owner how many to expect, and to finish ceremony 1 by {} and ceremony 2 by {}; the last",
+                before(120_000),
+                before(60_000)
+            ),
+        };
+        let plan = workflow::plan(&d);
+        for line in [
+            format!("Quote expires at: {expires} ({} ms)", d.expires_ms),
+            format!("Steps: {steps}. Each is one Bloom outbox entry, so this operation needs {count}"),
+            "Ask for approvals and send only through this operation's confirm.json, never through Bloom's outbox".into(),
+            "Write the second straight after the first, while no other ceremony is open on this wallet".into(),
+            "Give the owner the ceremony_url in approval_challenge.json, under /wallets/alice/0/chains/arbitrum/outbox/pending/<outbox_id>/ for a step's transaction approval and under /wallets/alice/policy-updates/pending/<action_id>/ for a wallet-policy update".into(),
+            "If the step's /wallets/alice/0/chains/arbitrum/outbox/pending/<outbox_id>/approval_challenge.json shows the state cancelled, the owner declined its transaction approval: write `cancel` to /wallets/alice/0/chains/arbitrum/outbox/pending/<outbox_id>/confirm to discard the unsent entry, and create a new intent only if the owner asks".into(),
+            "Before telling the owner the count, read /wallets/alice/policy.json and /wallets/alice/policy-updates/pending/: if allowed_petal_packages lacks this package's hash or an update is pending, Bloom first asks for a wallet-policy update, one more approval".into(),
+            "Have the owner approve it only if they intend every change it makes, and otherwise cancel it".into(),
+            "Once they approve it, write `confirm` again straight away to ask for the step's transaction approval: a step that has asked only for the policy update stops with the quote".into(),
+            "After a cancel, wait a few seconds before that write, longer after repeated cancels, and if its refusal says Bloom kept the entry or to retry after a delay, wait and write it again".into(),
+            "If the owner cancelled an update that added this package's hash, that write proposes it again: ask them first".into(),
+            "The quote's deadline is status.json's expires_ms, not a step's approval.expires_ms".into(),
+        ] {
+            assert!(plan.contains(&line), "{steps}: {line}\n{plan}");
+        }
+        // The rule for later steps says nothing about a single step.
+        let several = d.steps.len() > 1;
+        assert_eq!(plan.contains("every step but the last"), several, "{plan}");
+        assert_eq!(
+            plan.contains("Each deadline leaves a minute per later step"),
+            several,
+            "{plan}"
+        );
+        assert_eq!(
+            plan.contains("If a ceremony will miss its deadline, still finish its step, then draft again: the new draft starts from the allowance that step set and needs fewer approvals"),
+            several,
+            "{plan}"
+        );
+        if d.steps.len() == 3 {
+            d.chain = ETH;
+            let plan = workflow::plan(&d);
+            let ethereum = format!(
+                "ceremony 1 by {} and ceremony 2 by {};",
+                workflow::utc(d.expires_ms - 240_000),
+                workflow::utc(d.expires_ms - 120_000)
+            );
+            assert!(plan.contains(&ethereum), "{plan}");
+            assert!(plan.contains("Each deadline leaves two minutes per later step"));
+        }
+    }
 }
 #[test]
 fn sdk42_account_context_has_no_default() {
@@ -2115,6 +2295,8 @@ const MAYBE_SENT: &str = "Bloom no longer sends an outbox step but may have broa
 const EXPIRED: &str = "quote expired; reconcile prior steps and create a new reviewed intent";
 /// The expiry refusal for an operation whose staged step was never sent.
 const EXPIRED_STAGED: &str = "quote expired; reconcile prior steps and create a new reviewed intent; first discard its unsent outbox entry by writing `cancel` to /wallets/alice/0/chains/arbitrum/outbox/pending/1-tx/confirm";
+/// The expiry refusal for a staged step the Petal names no discard for.
+const EXPIRED_MAY_SIGN: &str = "quote expired; Bloom may be signing this step's outbox entry, so reconcile prior steps and create a new reviewed intent only once status.json shows the step failed; if it shows it submitted, broadcast_unknown or confirmed, check its hash on chain first";
 /// The package hash the confirm routes pass from their context.
 const PKG: &str = petal::testing::PACKAGE_HASH;
 const TAMPERED: &str = "operation steps do not match the reviewed intent";
@@ -2332,7 +2514,7 @@ fn status_names_the_pending_owner_approval() {
     h.now += 300_001;
     assert_eq!(
         workflow::confirm(&mut h, ARB, &account(), BUY, "one", b"confirm", PKG).unwrap_err(),
-        EXPIRED
+        EXPIRED_MAY_SIGN
     );
 }
 #[test]
@@ -2399,6 +2581,68 @@ fn only_a_requested_transaction_approval_outlives_the_quote() {
             .state,
         "approval_required"
     );
+    h.now += 300_001;
+    h.approved = true;
+    workflow::confirm(&mut h, ARB, &account(), BUY, "one", b"confirm", PKG).unwrap();
+    assert_eq!(h.mined, BTreeSet::from(["1-tx".into()]));
+}
+#[test]
+fn an_approval_granted_outside_the_petal_holds_back_a_new_intent() {
+    // The owner approved a ceremony opened through Bloom's outbox, which the
+    // Petal never recorded. After expiry Bloom may be signing the entry, so
+    // the refusal names no discard and says to wait for the step to fail.
+    let mut h = Fake::default();
+    workflow::create(&mut h, ARB, &account(), BUY, "one", &body()).unwrap();
+    workflow::confirm(&mut h, ARB, &account(), BUY, "one", b"confirm", PKG).unwrap();
+    h.files.insert(
+        outbox_path(ARB, "pending", "1-tx", "approval_challenge.json"),
+        json!({"state": "active"}).to_string().into_bytes(),
+    );
+    h.now += 300_001;
+    let confirms = h.confirms.len();
+    assert_eq!(
+        workflow::confirm(&mut h, ARB, &account(), BUY, "one", b"confirm", PKG).unwrap_err(),
+        EXPIRED_MAY_SIGN
+    );
+    assert_eq!(h.confirms.len(), confirms);
+}
+#[test]
+fn a_declined_approval_names_its_discard_after_expiry() {
+    // The owner declined a ceremony the Petal never recorded. It never
+    // activated, so after expiry the refusal names the file that discards
+    // the entry, as plan.md says, rather than waiting for Bloom's expiry.
+    let mut h = Fake::default();
+    workflow::create(&mut h, ARB, &account(), BUY, "one", &body()).unwrap();
+    workflow::confirm(&mut h, ARB, &account(), BUY, "one", b"confirm", PKG).unwrap();
+    h.files.insert(
+        outbox_path(ARB, "pending", "1-tx", "approval_challenge.json"),
+        json!({"state": "cancelled"}).to_string().into_bytes(),
+    );
+    h.now += 300_001;
+    let confirms = h.confirms.len();
+    assert_eq!(
+        workflow::confirm(&mut h, ARB, &account(), BUY, "one", b"confirm", PKG).unwrap_err(),
+        EXPIRED_STAGED
+    );
+    assert_eq!(h.confirms.len(), confirms);
+}
+#[test]
+fn asking_again_after_a_policy_approval_outlives_the_quote() {
+    // Bloom first hands back the wallet-policy update.
+    let mut h = Fake {
+        approval_action: "policy-update".into(),
+        ..Fake::default()
+    };
+    staged_with_approval(&mut h);
+    let d = workflow::reconcile(&mut h, ARB, &account(), BUY, "one").unwrap();
+    assert_eq!(d.steps[0].approval.as_ref().unwrap().kind, "wallet_policy");
+    // Once the owner approves it, the next write asks for the transaction
+    // approval, as plan.md says to.
+    h.approval_action = "pending-action".into();
+    workflow::confirm(&mut h, ARB, &account(), BUY, "one", b"confirm", PKG).unwrap();
+    let d = workflow::reconcile(&mut h, ARB, &account(), BUY, "one").unwrap();
+    assert_eq!(d.steps[0].approval.as_ref().unwrap().kind, "transaction");
+    // That approval lets the step finish after the quote expires.
     h.now += 300_001;
     h.approved = true;
     workflow::confirm(&mut h, ARB, &account(), BUY, "one", b"confirm", PKG).unwrap();
@@ -3381,9 +3625,10 @@ fn a_wallet_policy_approval_for_a_lost_reply_stays_visible() {
     assert_eq!(d.steps[0].approval.as_ref().unwrap().kind, "wallet_policy");
 }
 #[test]
-fn a_discard_is_offered_only_while_the_approval_awaits_its_ceremony() {
+fn a_discard_is_offered_only_for_an_approval_awaiting_its_ceremony_or_declined() {
     // The owner granted the transaction approval, then confirm failed: Bloom
-    // may have started signing, which only Bloom can see.
+    // may have started signing, which only Bloom can see. A declined
+    // approval never activated, so nothing was signed.
     let refused_after = |challenge: Option<&str>| {
         let mut h = Fake {
             allowance: U256::MAX,
@@ -3402,7 +3647,12 @@ fn a_discard_is_offered_only_while_the_approval_awaits_its_ceremony() {
         workflow::confirm(&mut h, ARB, &account(), BUY, "one", b"confirm", PKG).unwrap_err()
     };
     let hint = "; first discard its unsent outbox entry by writing `cancel` to /wallets/alice/0/chains/arbitrum/outbox/pending/1-tx/confirm";
-    assert!(refused_after(Some("awaiting_ceremony")).ends_with(hint));
+    for challenge in ["awaiting_ceremony", "cancelled"] {
+        assert!(
+            refused_after(Some(challenge)).ends_with(hint),
+            "{challenge}"
+        );
+    }
     for challenge in [None, Some("active"), Some("exhausted"), Some("unknown")] {
         let refusal = refused_after(challenge);
         assert!(
@@ -3651,6 +3901,38 @@ fn a_refused_inspect_reads_the_steps_own_entry() {
     );
 }
 #[test]
+fn a_declined_entry_with_a_send_attempt_names_no_discard() {
+    // A send attempt may have signed or broadcast the entry, so even a
+    // declined approval does not make it safe to discard.
+    for marker in [
+        "broadcast_attempted.json",
+        "replacement_broadcast_attempted.json",
+        "cancel_broadcast_attempted.json",
+        "reconcile_ambiguous.json",
+    ] {
+        let mut h = Fake {
+            dedupe: true,
+            ..Fake::default()
+        };
+        for id in ["one", "two"] {
+            workflow::create(&mut h, ARB, &account(), BUY, id, &body()).unwrap();
+        }
+        workflow::confirm(&mut h, ARB, &account(), BUY, "one", b"confirm", PKG).unwrap();
+        h.files.insert(
+            outbox_path(ARB, "pending", "1-tx", "approval_challenge.json"),
+            json!({"state": "cancelled"}).to_string().into_bytes(),
+        );
+        h.files.insert(
+            outbox_path(ARB, "pending", "1-tx", marker),
+            json!({"tx_hash": "0xmaybe"}).to_string().into_bytes(),
+        );
+        let refusal =
+            workflow::confirm(&mut h, ARB, &account(), BUY, "two", b"confirm", PKG).unwrap_err();
+        assert!(!refusal.contains("cancel` to"), "{marker}: {refusal}");
+        assert!(!refusal.contains("declined"), "{marker}: {refusal}");
+    }
+}
+#[test]
 fn shared_entry_advice_follows_the_holders_approval() {
     let refusal = |state: &str| {
         let mut h = Fake {
@@ -3680,7 +3962,13 @@ fn shared_entry_advice_follows_the_holders_approval() {
             "{holder}the owner approved it, so finish that operation by writing `confirm` to /petals/pendle/arbitrum/buy-pt/alice/0/one/confirm.json, then confirm this one again"
         )
     );
-    for ended in ["expired", "cancelled", "refused"] {
+    assert_eq!(
+        refusal("cancelled"),
+        format!(
+            "{holder}the owner declined it, so discard the entry by writing `cancel` to /wallets/alice/0/chains/arbitrum/outbox/pending/1-tx/confirm, then confirm this one again"
+        )
+    );
+    for ended in ["expired", "refused"] {
         assert_eq!(
             refusal(ended),
             format!(
@@ -3752,7 +4040,7 @@ fn a_refused_confirm_says_what_bloom_did() {
     );
     assert_eq!(
         refusal("denied"),
-        "Bloom denied the transaction: Bloom kept the entry. It denies without discarding when this route may not use it (an entry staged by another build or another account, a missing write permit, an unavailable outbox, or a Broker eligibility failure), when a wallet-policy approval is pending, or when an owner approval cannot be used; inspect the outbox entry and the wallet's policy updates"
+        "Bloom denied the transaction: Bloom kept the entry. It denies without discarding when this route may not use it (an entry staged by another build or another account, a missing write permit, an unavailable outbox, or a Broker eligibility failure), when a wallet-policy approval is pending, during the Broker's cooldown after a cancel, or when an owner approval cannot be used; inspect the outbox entry and the wallet's policy updates, and after cancelling a wallet-policy update wait a few seconds and confirm again"
     );
     assert_eq!(
         refusal("plain"),
@@ -4206,7 +4494,7 @@ fn a_wallet_policy_update_never_replaces_a_requested_transaction_approval() {
     h.approval_action = "owner-edit".into();
     assert_eq!(
         workflow::confirm(&mut h, ARB, &account(), BUY, "one", b"confirm", PKG).unwrap_err(),
-        "Bloom asks for wallet-policy update owner-edit, under /wallets/alice/policy-updates/pending/, before it uses this step's transaction approval; approve or cancel that update on its page, wait a few seconds after a cancel, then confirm again"
+        "Bloom asks for wallet-policy update owner-edit, under /wallets/alice/policy-updates/pending/, before it uses this step's transaction approval; have the owner approve that update on its page only if they intend every change it makes, and otherwise cancel it; wait a few seconds after a cancel, then confirm again"
     );
     // The quote lapses meanwhile; the requested approval still lets the step
     // continue, and the approved entry is sent.
