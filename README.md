@@ -494,16 +494,16 @@ If the quote expires first:
     later transactions, and Bloom hands it to an identical new intent. When
     the refusal names the file that discards it,
     `/wallets/<wallet>/<index>/chains/<chain>/outbox/pending/<id>/confirm`,
-    write `cancel` there, then create a new intent.
+    write `cancel` there, then create a new intent. The refusal names it for
+    an entry with no send attempt whose approval still awaits its ceremony or
+    was declined.
   - When the refusal names none, Bloom may be signing the entry, for example
-    after a ceremony opened outside the Petal was approved. If the entry's
-    `approval_challenge.json` shows `cancelled`, the owner declined it:
-    discard it with `cancel`, as above. Otherwise keep reading
+    after a ceremony opened outside the Petal was approved. Keep reading
     `status.json`, and create a new intent only once the step is `failed`:
     Bloom expired it unsent, by default an hour after staging, and keeps an
-    entry it may have signed until that is settled. If the step
-    becomes `submitted`, `broadcast_unknown` or `confirmed`, check its
-    transaction hash on chain first: the trade may already have gone out.
+    entry it may have signed until that is settled. If the step becomes
+    `submitted`, `broadcast_unknown` or `confirmed`, check its transaction
+    hash on chain first: the trade may already have gone out.
   - Never send the step through Bloom's outbox instead. Up to Bloom 0.5.2
     that skips the Petal's curated-list, factory, maturity and allowance
     rechecks, and Pendle may have dropped the market since the quote.

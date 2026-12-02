@@ -2607,6 +2607,26 @@ fn an_approval_granted_outside_the_petal_holds_back_a_new_intent() {
     assert_eq!(h.confirms.len(), confirms);
 }
 #[test]
+fn a_declined_approval_names_its_discard_after_expiry() {
+    // The owner declined a ceremony the Petal never recorded. It never
+    // activated, so after expiry the refusal names the file that discards
+    // the entry, as plan.md says, rather than waiting for Bloom's expiry.
+    let mut h = Fake::default();
+    workflow::create(&mut h, ARB, &account(), BUY, "one", &body()).unwrap();
+    workflow::confirm(&mut h, ARB, &account(), BUY, "one", b"confirm", PKG).unwrap();
+    h.files.insert(
+        outbox_path(ARB, "pending", "1-tx", "approval_challenge.json"),
+        json!({"state": "cancelled"}).to_string().into_bytes(),
+    );
+    h.now += 300_001;
+    let confirms = h.confirms.len();
+    assert_eq!(
+        workflow::confirm(&mut h, ARB, &account(), BUY, "one", b"confirm", PKG).unwrap_err(),
+        EXPIRED_STAGED
+    );
+    assert_eq!(h.confirms.len(), confirms);
+}
+#[test]
 fn asking_again_after_a_policy_approval_outlives_the_quote() {
     // Bloom first hands back the wallet-policy update.
     let mut h = Fake {
@@ -3605,9 +3625,10 @@ fn a_wallet_policy_approval_for_a_lost_reply_stays_visible() {
     assert_eq!(d.steps[0].approval.as_ref().unwrap().kind, "wallet_policy");
 }
 #[test]
-fn a_discard_is_offered_only_while_the_approval_awaits_its_ceremony() {
+fn a_discard_is_offered_only_for_an_approval_awaiting_its_ceremony_or_declined() {
     // The owner granted the transaction approval, then confirm failed: Bloom
-    // may have started signing, which only Bloom can see.
+    // may have started signing, which only Bloom can see. A declined
+    // approval never activated, so nothing was signed.
     let refused_after = |challenge: Option<&str>| {
         let mut h = Fake {
             allowance: U256::MAX,
@@ -3626,7 +3647,12 @@ fn a_discard_is_offered_only_while_the_approval_awaits_its_ceremony() {
         workflow::confirm(&mut h, ARB, &account(), BUY, "one", b"confirm", PKG).unwrap_err()
     };
     let hint = "; first discard its unsent outbox entry by writing `cancel` to /wallets/alice/0/chains/arbitrum/outbox/pending/1-tx/confirm";
-    assert!(refused_after(Some("awaiting_ceremony")).ends_with(hint));
+    for challenge in ["awaiting_ceremony", "cancelled"] {
+        assert!(
+            refused_after(Some(challenge)).ends_with(hint),
+            "{challenge}"
+        );
+    }
     for challenge in [None, Some("active"), Some("exhausted"), Some("unknown")] {
         let refusal = refused_after(challenge);
         assert!(
@@ -3904,7 +3930,13 @@ fn shared_entry_advice_follows_the_holders_approval() {
             "{holder}the owner approved it, so finish that operation by writing `confirm` to /petals/pendle/arbitrum/buy-pt/alice/0/one/confirm.json, then confirm this one again"
         )
     );
-    for ended in ["expired", "cancelled", "refused"] {
+    assert_eq!(
+        refusal("cancelled"),
+        format!(
+            "{holder}the owner declined it, so discard the entry by writing `cancel` to /wallets/alice/0/chains/arbitrum/outbox/pending/1-tx/confirm, then confirm this one again"
+        )
+    );
+    for ended in ["expired", "refused"] {
         assert_eq!(
             refusal(ended),
             format!(

@@ -619,9 +619,10 @@ fn pending_attempts<H: Host>(
 /// The file that discards a pending entry Bloom cannot have sent or signed.
 /// Bloom 0.4.1 discards whatever is written `cancel` there, and its signing
 /// state is private, so the Petal names it only for an entry with no send
-/// attempt whose owner approval, if any, still awaits its ceremony: once
-/// the owner approves, Bloom may be signing it. `approved` says this
-/// operation recorded a transaction approval for it.
+/// attempt whose owner approval, if any, still awaits its ceremony or was
+/// declined: once the owner approves, Bloom may be signing it, while a
+/// declined approval never activated. `approved` says this operation
+/// recorded a transaction approval for it.
 fn unsent_entry<H: Host>(
     host: &mut H,
     account: &WalletAccount,
@@ -632,11 +633,11 @@ fn unsent_entry<H: Host>(
     if !pending_attempts(host, account, chain, id)?.is_some_and(|attempts| attempts.unsent()) {
         return Ok(None);
     }
-    let awaiting = match approval_state(host, account, chain, id)? {
+    let unsigned = match approval_state(host, account, chain, id)? {
         None => !approved,
-        Some(state) => state == "awaiting_ceremony",
+        Some(state) => state == "awaiting_ceremony" || state == "cancelled",
     };
-    Ok(awaiting
+    Ok(unsigned
         .then(|| outbox_entry(account, chain, "pending", id))
         .transpose()?
         .map(|dir| format!("/{dir}/confirm")))
@@ -1289,6 +1290,9 @@ fn claim<H: Host>(
                     None
                 };
                 let advice = match unsent_entry(host, account, chain, &entry, false)? {
+                    Some(path) if approval.as_deref() == Some("cancelled") => format!(
+                        "the owner declined it, so discard the entry by writing `cancel` to {path}"
+                    ),
                     Some(path) => format!(
                         "finish that operation, or discard the entry by writing `cancel` to {path}"
                     ),
@@ -1298,10 +1302,7 @@ fn claim<H: Host>(
                     None if approval.as_deref() == Some("active") => format!(
                         "the owner approved it, so finish that operation by writing `confirm` to {route}"
                     ),
-                    None if matches!(
-                        approval.as_deref(),
-                        Some("expired" | "cancelled" | "refused")
-                    ) =>
+                    None if matches!(approval.as_deref(), Some("expired" | "refused")) =>
                     {
                         "its owner approval has ended, and Bloom hands the entry out until it expires an hour after staging".into()
                     }
