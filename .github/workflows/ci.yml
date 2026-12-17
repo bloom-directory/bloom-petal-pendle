@@ -21,15 +21,19 @@ jobs:
       - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
         with:
           workspaces: route
-      # Keep these pins equal to petal-build.toml, route/Cargo.toml and
-      # PETAL_REV in scripts/build.sh; wasm-tools matches that revision's pin.
+      # The signing check below reads each component with wasm-tools. This is
+      # the release the SDK's petal CLI builds with, so scripts/petal.sh uses
+      # it too; if they differ, petal.sh installs the CLI's own for the build.
       - name: Install component tools
         run: cargo install wasm-tools --version 1.249.0 --locked
-      - name: Install the pinned Petal CLI
-        run: cargo install --git https://github.com/bloom-directory/petal --rev 7dd2722db5de305dd63ca4ed03591f3ab82fa40b --locked bloom-petal-cli
+      # scripts/petal.sh installs the petal CLI of the SDK commit that
+      # route/Cargo.lock pins, so this cache follows the lockfile.
+      - name: Cache Petal tools
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/bloom-petal
+          key: petal-tools-${{ runner.os }}-${{ hashFiles('route/Cargo.lock') }}
       - name: Check, test, build and inspect every route
-        env:
-          PETAL_BIN: petal
         run: scripts/check.sh
       - name: Count the route components and confirm none signs
         run: |

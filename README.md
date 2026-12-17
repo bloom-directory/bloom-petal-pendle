@@ -6,8 +6,9 @@ redemption on the 13 chains where Pendle has deployed its router and a market
 factory. It uses Pendle's V3 Convert API for unsigned transactions and the
 public HTTP API for discovery and portfolios.
 
-SDK and builder: Petal commit `7dd2722db5de305dd63ca4ed03591f3ab82fa40b`, where
-PR [#45](https://github.com/bloom-directory/petal/pull/45) merged into `master`.
+SDK and builder: Petal release
+[`v0.2.0`](https://github.com/bloom-directory/petal/releases/tag/v0.2.0), commit
+`f06f82cb1bd64e9e7764b2c76dc6fb6499ca30ae`.
 The `bloom-petal-development` skill from that commit is in
 `.agents/skills/bloom-petal-development/SKILL.md`.
 
@@ -518,7 +519,9 @@ bloom petals build .
 bloom petals install .
 ```
 
-Set `PETAL_BIN` to a CLI built from the pinned SDK checkout to reuse that build.
+`scripts/build.sh` and `scripts/check.sh` run the petal CLI of the SDK commit
+`route/Cargo.lock` pins through `scripts/petal.sh`, which installs it on first
+use. Set `PETAL_BIN` to a CLI built from the pinned SDK checkout to reuse that build.
 Both the generated route workspace and route crate pin the same SDK SHA.
 `route/Cargo.lock` is committed. All 35 route components must build and pass
 capability checks; host-crate tests alone do not compile route controllers.
