@@ -12,7 +12,7 @@ pub type Result<T> = std::result::Result<T, String>;
 /// Pendle's router has the same address on every supported chain.
 pub const ROUTER: &str = "0x888888888889758f76e7103c6cbf23abbf58f946";
 pub const API: &str = "https://api-v2.pendle.finance/core";
-pub const SDK_REV: &str = "7dd2722db5de305dd63ca4ed03591f3ab82fa40b";
+pub const SDK_REV: &str = "f06f82cb1bd64e9e7764b2c76dc6fb6499ca30ae";
 
 /// A supported chain: every chain where Pendle has deployed its router and a
 /// market factory. The name is Bloom's chain name. The id is pinned here;
