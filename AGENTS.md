@@ -3,7 +3,7 @@
 Pendle V2 on every chain in `Chain::ALL`: the 13 chains where Pendle has
 deployed its router and a market factory. SDK and tooling are pinned to Petal
 release `v0.2.0`, commit `f06f82cb1bd64e9e7764b2c76dc6fb6499ca30ae`.
-Move every copy of the pin together: the tag in `route/Cargo.toml` (then
+Move every copy of the pin together: the rev in `route/Cargo.toml` (then
 `cargo update --manifest-path route/Cargo.toml -p bloom-petal-sdk`), the commit
 in `.github/workflows/release.yml`, `SDK_REV` in `route/src/lib.rs`, the
 report in `scripts/triad-acceptance.py`, the development skill below, and the

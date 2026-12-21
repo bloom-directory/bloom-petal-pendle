@@ -522,8 +522,8 @@ bloom petals install .
 `scripts/build.sh` and `scripts/check.sh` run the petal CLI of the SDK commit
 `route/Cargo.lock` pins through `scripts/petal.sh`, which installs it on first
 use. Set `PETAL_BIN` to a CLI built from the pinned SDK checkout to reuse that build.
-`route/Cargo.toml` pins the SDK release tag, and the builder takes the SDK
-from the route crate.
+`route/Cargo.toml` pins the commit the SDK release tag names, and the builder
+takes the SDK from the route crate.
 `route/Cargo.lock` is committed. All 35 route components must build and pass
 capability checks; host-crate tests alone do not compile route controllers.
 
