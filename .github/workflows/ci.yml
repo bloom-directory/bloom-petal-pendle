@@ -13,6 +13,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+      # release.yml runs the release workflow of one SDK commit, and that
+      # workflow packages with the petal CLI of the commit route/Cargo.lock
+      # pins, so the two must be the same commit. A petal-tooling-ref would make
+      # it package with another CLI, and it only warns about that, so refuse one.
+      - name: Check the release workflow pins the locked SDK commit
+        run: |
+          locked=$(grep -A2 '^name = "bloom-petal-sdk"$' route/Cargo.lock | sed -n 's/^source = "git+.*#\([0-9a-f]\{40\}\)"$/\1/p')
+          used=$(sed -n 's|^ *uses: bloom-directory/petal/.github/workflows/release-petal.yml@\([0-9a-f]\{40\}\)$|\1|p' .github/workflows/release.yml)
+          if [ -z "$locked" ] || [ "$locked" != "$used" ]; then
+            echo "::error file=.github/workflows/release.yml::release.yml runs release-petal.yml at ${used:-no full commit}, but route/Cargo.lock pins bloom-petal-sdk at ${locked:-no commit}; pin both to one commit"
+            exit 1
+          fi
+          if grep -Eq '^[[:space:]]*petal-tooling-ref[[:space:]]*:' .github/workflows/release.yml; then
+            echo "::error file=.github/workflows/release.yml::release.yml sets petal-tooling-ref; remove it so the release takes its CLI from the commit route/Cargo.lock pins"
+            exit 1
+          fi
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: stable
@@ -21,15 +37,19 @@ jobs:
       - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
         with:
           workspaces: route
-      # Keep these pins equal to petal-build.toml, route/Cargo.toml and
-      # PETAL_REV in scripts/build.sh; wasm-tools matches that revision's pin.
+      # The signing check below reads each component with wasm-tools. This is
+      # the release the SDK's petal CLI builds with, so scripts/petal.sh uses
+      # it too; if they differ, petal.sh installs the CLI's own for the build.
       - name: Install component tools
         run: cargo install wasm-tools --version 1.249.0 --locked
-      - name: Install the pinned Petal CLI
-        run: cargo install --git https://github.com/bloom-directory/petal --rev 7dd2722db5de305dd63ca4ed03591f3ab82fa40b --locked bloom-petal-cli
+      # scripts/petal.sh installs the petal CLI of the SDK commit that
+      # route/Cargo.lock pins, so this cache follows the lockfile.
+      - name: Cache Petal tools
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/bloom-petal
+          key: petal-tools-${{ runner.os }}-${{ hashFiles('route/Cargo.lock') }}
       - name: Check, test, build and inspect every route
-        env:
-          PETAL_BIN: petal
         run: scripts/check.sh
       - name: Count the route components and confirm none signs
         run: |

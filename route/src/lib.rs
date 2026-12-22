@@ -12,7 +12,7 @@ pub type Result<T> = std::result::Result<T, String>;
 /// Pendle's router has the same address on every supported chain.
 pub const ROUTER: &str = "0x888888888889758f76e7103c6cbf23abbf58f946";
 pub const API: &str = "https://api-v2.pendle.finance/core";
-pub const SDK_REV: &str = "7dd2722db5de305dd63ca4ed03591f3ab82fa40b";
+pub const SDK_REV: &str = "f06f82cb1bd64e9e7764b2c76dc6fb6499ca30ae";
 
 /// A supported chain: every chain where Pendle has deployed its router and a
 /// market factory. The name is Bloom's chain name. The id is pinned here;
@@ -194,5 +194,35 @@ impl DraftInput {
             return Err("slippage_bps must be 1-100 and max_price_impact_bps must be 0-300".into());
         }
         Ok(value)
+    }
+}
+
+#[cfg(test)]
+mod sdk_rev_tests {
+    /// status.json reports `SDK_REV` and the triad acceptance script expects
+    /// it, so both must name the SDK commit route/Cargo.lock pins. CI already
+    /// ties the lock to route/Cargo.toml and release.yml.
+    #[test]
+    fn sdk_rev_is_the_locked_sdk_commit() {
+        let lock = include_str!("../Cargo.lock");
+        let source = lock
+            .split("[[package]]\n")
+            .find(|entry| entry.starts_with("name = \"bloom-petal-sdk\"\n"))
+            .and_then(|entry| {
+                entry
+                    .lines()
+                    .find_map(|line| line.strip_prefix("source = \""))
+            })
+            .expect("route/Cargo.lock records bloom-petal-sdk with a source");
+        assert!(
+            source.ends_with(&format!("#{}\"", super::SDK_REV)),
+            "SDK_REV {} is not the locked commit in {source}",
+            super::SDK_REV
+        );
+        let acceptance = include_str!("../../scripts/triad-acceptance.py");
+        assert!(
+            acceptance.contains(&format!("\"sdk_revision\": \"{}\"", super::SDK_REV)),
+            "scripts/triad-acceptance.py reports another SDK revision"
+        );
     }
 }
