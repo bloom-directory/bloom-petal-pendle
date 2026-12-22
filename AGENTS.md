@@ -7,7 +7,8 @@ Move every copy of the pin together: the rev in `route/Cargo.toml` (then
 `cargo update --manifest-path route/Cargo.toml -p bloom-petal-sdk`), the commit
 in `.github/workflows/release.yml`, `SDK_REV` in `route/src/lib.rs`, the
 report in `scripts/triad-acceptance.py`, the development skill below, and the
-README. `scripts/petal.sh` runs the petal CLI of the commit `route/Cargo.lock`
+README. CI fails if the lock, `release.yml`, `SDK_REV` or the acceptance report
+disagree. `scripts/petal.sh` runs the petal CLI of the commit `route/Cargo.lock`
 records, so the build scripts and CI name no CLI of their own.
 
 All account routes use adjacent `[wallet]/[index]` captures and

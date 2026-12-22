@@ -196,3 +196,33 @@ impl DraftInput {
         Ok(value)
     }
 }
+
+#[cfg(test)]
+mod sdk_rev_tests {
+    /// status.json reports `SDK_REV` and the triad acceptance script expects
+    /// it, so both must name the SDK commit route/Cargo.lock pins. CI already
+    /// ties the lock to route/Cargo.toml and release.yml.
+    #[test]
+    fn sdk_rev_is_the_locked_sdk_commit() {
+        let lock = include_str!("../Cargo.lock");
+        let source = lock
+            .split("[[package]]\n")
+            .find(|entry| entry.starts_with("name = \"bloom-petal-sdk\"\n"))
+            .and_then(|entry| {
+                entry
+                    .lines()
+                    .find_map(|line| line.strip_prefix("source = \""))
+            })
+            .expect("route/Cargo.lock records bloom-petal-sdk with a source");
+        assert!(
+            source.ends_with(&format!("#{}\"", super::SDK_REV)),
+            "SDK_REV {} is not the locked commit in {source}",
+            super::SDK_REV
+        );
+        let acceptance = include_str!("../../scripts/triad-acceptance.py");
+        assert!(
+            acceptance.contains(&format!("\"sdk_revision\": \"{}\"", super::SDK_REV)),
+            "scripts/triad-acceptance.py reports another SDK revision"
+        );
+    }
+}
